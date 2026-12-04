@@ -8,7 +8,12 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 
-/** Presses and holds the screen. Holding is done as a chain of short "continued" strokes. */
+/**
+ * Presses and holds the screen.
+ * HOLD = one long press, continued in 1 second pieces.
+ * RELEASE = a new 1 ms tap near the left edge. Android cancels the press in progress when a new
+ * gesture starts, so the finger lifts right away instead of waiting for the piece to end.
+ */
 class TapService : AccessibilityService() {
 
     companion object {
@@ -18,8 +23,7 @@ class TapService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private var wantHold = false
-    private var touching = false
-    private var inFlight = false
+    private var seq = 0
     private var stroke: GestureDescription.StrokeDescription? = null
     private var holdX = 500f
     private var holdY = 500f
@@ -32,43 +36,44 @@ class TapService : AccessibilityService() {
 
     fun setHold(hold: Boolean, px: Float, py: Float) {
         handler.post {
-            if (hold && !touching && !inFlight) { holdX = px; holdY = py }
-            wantHold = hold
-            pump()
+            if (hold && !wantHold) {
+                wantHold = true
+                holdX = px
+                holdY = py
+                press()
+            } else if (!hold && wantHold) {
+                wantHold = false
+                release()
+            }
         }
     }
 
-    private fun pump() {
-        if (inFlight) return
+    private fun press() {
         val path = Path().apply { moveTo(holdX, holdY) }
-        val old = stroke
-        if (wantHold) {
-            val s = if (touching && old != null) old.continueStroke(path, 0, CHUNK, true)
-                    else GestureDescription.StrokeDescription(path, 0, CHUNK, true)
-            send(s, true)
-        } else if (touching && old != null) {
-            send(old.continueStroke(path, 0, 10, false), false)
-        }
+        send(GestureDescription.StrokeDescription(path, 0, CHUNK, true), true)
+    }
+
+    private fun release() {
+        val path = Path().apply { moveTo(holdX * 0.2f, holdY) }
+        send(GestureDescription.StrokeDescription(path, 0, 1, false), false)
     }
 
     private fun send(s: GestureDescription.StrokeDescription, more: Boolean) {
-        inFlight = true
-        stroke = s
+        val id = ++seq
+        stroke = if (more) s else null
         val g = GestureDescription.Builder().addStroke(s).build()
-        val ok = dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
+        dispatchGesture(g, object : AccessibilityService.GestureResultCallback() {
             override fun onCompleted(d: GestureDescription?) {
-                inFlight = false
-                touching = more
-                if (!more) stroke = null
-                pump()
+                if (id != seq || !more || !wantHold) return
+                val old = stroke ?: return
+                val path = Path().apply { moveTo(holdX, holdY) }
+                send(old.continueStroke(path, 0, CHUNK, true), true)
             }
             override fun onCancelled(d: GestureDescription?) {
-                inFlight = false
-                touching = false
+                if (id != seq || !more) return
                 stroke = null
-                handler.postDelayed({ pump() }, 40)
+                handler.postDelayed({ if (wantHold && id == seq) press() }, 50)
             }
         }, handler)
-        if (!ok) { inFlight = false; touching = false; stroke = null }
     }
 }

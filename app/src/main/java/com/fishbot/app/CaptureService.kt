@@ -33,9 +33,9 @@ import java.util.concurrent.Executors
 object Tune {
     const val HOLD_X = 0.25f          // where the finger presses (fraction of screen width)
     const val HOLD_Y = 0.45f          // (fraction of screen height)
-    const val X_LEFT = 0.315f         // reel track: left edge
-    const val X_RIGHT = 0.685f        // reel track: right edge
-    val ROWS = floatArrayOf(0.820f, 0.825f, 0.830f, 0.835f, 0.840f) // rows inside the bar
+    const val X_LEFT = 0.320f         // reel track: left edge (inside the outline)
+    const val X_RIGHT = 0.680f        // reel track: right edge (inside the outline)
+    val ROWS = floatArrayOf(0.826f, 0.828f, 0.830f, 0.832f, 0.834f) // rows inside the track
     const val DEADBAND = 0.12f        // bigger = calmer, smaller = twitchier
     const val LEAD_SEC = 0.10f        // look-ahead for the moving bar
     const val MISS_FRAMES = 10        // frames without the reel bar before letting go
@@ -65,8 +65,7 @@ class CaptureService : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null) return START_NOT_STICKY
-        when (intent.action) {
+        when (intent?.action) {
             ACTION_STOP -> shutdown()
             ACTION_START -> {
                 goForeground()
@@ -153,6 +152,9 @@ class CaptureService : Service() {
         var lastCheck = 0L
         var lastShot = 0L
         var shots = 0
+        var lastL = -1f
+        var lastR = -1f
+        var lastBarT = 0L
         while (running) {
             try {
                 val now = SystemClock.uptimeMillis()
@@ -163,11 +165,18 @@ class CaptureService : Service() {
                     val look = analyze(img)
                     val barOk = look.barL >= 0
                     val fishOk = look.fish >= 0
+                    var bl = look.barL
+                    var br = look.barR
+                    if (barOk) {
+                        lastL = bl; lastR = br; lastBarT = now
+                    } else if (fishOk && lastL >= 0 && now - lastBarT < 1500) {
+                        bl = lastL; br = lastR   // bar hidden for a moment: use where it was
+                    }
                     var note: String
-                    if (barOk && fishOk) {
+                    if (bl >= 0 && fishOk) {
                         miss = 0
-                        val c = (look.barL + look.barR) / 2f
-                        val half = (look.barR - look.barL) / 2f
+                        val c = (bl + br) / 2f
+                        val half = (br - bl) / 2f
                         val dt = (now - prevT) / 1000f
                         if (prev >= 0 && dt > 0.005f && dt < 0.3f) vel = 0.6f * vel + 0.4f * (c - prev) / dt
                         prev = c
@@ -213,7 +222,7 @@ class CaptureService : Service() {
         TapService.instance?.setHold(false, 0f, 0f)
     }
 
-    /** Finds the white/red bar and the fish line on a few rows inside the reel track. */
+    /** Finds the bar (white, or dim red when the fish is outside it) and the blue-grey fish line. */
     private fun analyze(img: Image): Look {
         val pl = img.planes[0]
         val buf = pl.buffer
@@ -225,25 +234,39 @@ class CaptureService : Service() {
         val n = (w * Tune.X_RIGHT).toInt() - x0
         val barCol = BooleanArray(n)
         val lineCol = BooleanArray(n)
+        val darkCol = BooleanArray(n)
         for (i in 0 until n) {
             var b = 0
             var l = 0
+            var d = 0
             for (yf in Tune.ROWS) {
                 val o = (h * yf).toInt() * rs + (x0 + i) * px
                 val r = buf.get(o).toInt() and 0xFF
                 val g = buf.get(o + 1).toInt() and 0xFF
-                val bl = buf.get(o + 2).toInt() and 0xFF
-                if (r > 205 && g > 205 && bl > 205) b++                          // white bar
-                else if (r > 80 && r < 200 && r > g + 30 && r > bl + 30) b++      // red bar
-                else if (bl > 80 && bl >= r + 12) l++                            // blue-grey fish line
+                val blu = buf.get(o + 2).toInt() and 0xFF
+                val mx = maxOf(r, g, blu)
+                if (blu >= r + 10 && blu > 40) l++      // blue-grey fish line
+                else if (mx > 40) b++                   // anything lit up that is not the line = the bar
+                if (mx < 30) d++                        // empty black track
             }
             barCol[i] = b >= 3
             lineCol[i] = l >= 3
+            darkCol[i] = d == Tune.ROWS.size
         }
+        var dark = 0
+        for (v in darkCol) if (v) dark++
+
+        // close tiny gaps in the line
+        var last = -99
+        for (i in 0 until n) if (lineCol[i]) {
+            if (i - last in 2..7) for (j in last + 1 until i) lineCol[j] = true
+            last = i
+        }
+
         var bl = -1
         var br = -1
         for (i in 0 until n) if (barCol[i]) { if (bl < 0) bl = i; br = i }
-        val barOk = bl >= 0 && (br - bl) > n * 0.2f
+        val barOk = bl >= 0 && (br - bl) > n * 0.08f && (br - bl) < n * 0.7f && dark >= n * 0.12f
 
         var bs = -1
         var bn = 0
