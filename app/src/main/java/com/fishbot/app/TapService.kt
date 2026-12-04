@@ -13,7 +13,7 @@ class TapService : AccessibilityService() {
 
     companion object {
         @Volatile var instance: TapService? = null
-        private const val CHUNK = 60L
+        private const val CHUNK = 1000L
     }
 
     private val handler = Handler(Looper.getMainLooper())
