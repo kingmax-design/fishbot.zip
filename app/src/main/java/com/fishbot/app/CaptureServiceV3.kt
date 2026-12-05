@@ -37,10 +37,10 @@ object Tune {
     const val X_RIGHT = 0.680f        // reel track: right edge (inside the outline)
     val ROWS = floatArrayOf(0.826f, 0.828f, 0.830f, 0.832f, 0.834f) // rows inside the track
     const val DEADBAND = 0.12f        // bigger = calmer, smaller = twitchier
-    const val LEAD_SEC = 0.10f        // look-ahead for the moving bar
+    const val LEAD_SEC = 0.18f        // look-ahead for the moving bar
     const val STALE_MS = 400          // if the bar or fish flickers away, keep using where it was this long
     const val GONE_MS = 500           // reel really over: let go after this long without bar+fish
-    const val MIN_DWELL_MS = 120      // shortest time between switching hold/release (stops rapid tapping)
+    const val MIN_DWELL_MS = 80      // shortest time between switching hold/release (stops rapid tapping)
 }
 
 class CaptureService : Service() {
